@@ -166,6 +166,8 @@ def test_selector_resolution():
     assert srv._session("/x/liba.so") is a  # exact path
     assert srv._session("liba.so") is a  # basename
     assert srv._session("libb.so") is b  # program name
+    # same path echoed with a redundant segment still resolves
+    assert srv._session(os.path.join("/x", ".", "liba.so")) is a
     try:
         srv._session("nope.so")
         assert False, "expected ValueError for unknown selector"
@@ -230,7 +232,7 @@ def test_unload():
     try:
         srv.unload_binary(c["id"])
         assert False, "expected RuntimeError while analyzing"
-    except RuntimeError as e:
+    except Exception as e:  # the @mcp.tool wrapper re-raises as ToolError
         assert "Still loading/analyzing" in str(e)
     c["thread"].join(2)
     print("ok: unload frees a session, active falls back, refuses while a job runs")
@@ -342,6 +344,15 @@ def test_stale_job_recovery():
     print("ok: stale analysis job is restarted by load_binary")
 
 
+def test_load_status_unknown_does_not_raise():
+    reset()
+    add("/x/liba.so", name="liba.so", state="ready", analyzed=True)
+    d = json.loads(srv.load_status("nope.so"))
+    assert d["state"] == "not_loaded", d
+    assert d["loaded"] == ["/x/liba.so"], d
+    print("ok: load_status reports not_loaded instead of raising")
+
+
 def demo():
     test_idle_raises()
     test_cached_analyzed_ready()
@@ -350,6 +361,7 @@ def demo():
     test_decompile_timeout_signal()
     test_dec_timeout_config()
     test_selector_resolution()
+    test_load_status_unknown_does_not_raise()
     test_multi_session_isolation()
     test_parallel_analysis()
     test_unload()

@@ -76,8 +76,23 @@ def _session(binary=""):
             return SESSIONS[ACTIVE] if ACTIVE in SESSIONS else next(reversed(SESSIONS.values()))
         if binary in SESSIONS:
             return SESSIONS[binary]
+        # Callers often echo the path back with forward slashes, different case,
+        # or a redundant "./" segment. Match on the normalized absolute path
+        # before falling back to a bare basename.
+        try:
+            norm = os.path.normcase(os.path.abspath(binary))
+        except (OSError, ValueError):
+            norm = None
+        if norm is not None:
+            for key, s in SESSIONS.items():
+                try:
+                    if os.path.normcase(os.path.abspath(key)) == norm:
+                        return s
+                except (OSError, ValueError):
+                    continue
+        bname = os.path.normcase(os.path.basename(binary))
         hits = [s for s in SESSIONS.values()
-                if os.path.basename(s["path"]) == binary or s.get("name") == binary]
+                if os.path.normcase(os.path.basename(s["path"])) == bname or s.get("name") == binary]
         if len(hits) == 1:
             return hits[0]
         if len(hits) > 1:
@@ -478,7 +493,7 @@ def load_binary(path: str, analyze: bool = True, retry: bool = False) -> str:
     _home()
     path = _resolve_binary_path(path)
     if not os.path.isfile(path):
-        raise FileNotFoundError(path)
+        return _json({"state": "error", "id": path, "error": f"file not found: {path}"})
     with REGISTRY_LOCK:
         sess = SESSIONS.get(path)
         if sess is not None:
@@ -526,7 +541,11 @@ def load_status(binary: str = "") -> str:
     with REGISTRY_LOCK:
         if not SESSIONS:
             return _json({"state": "idle"})
-    return _json(_status(_session(binary)))
+        loaded = [s["id"] for s in SESSIONS.values()]
+    try:
+        return _json(_status(_session(binary)))
+    except ValueError as exc:
+        return _json({"state": "not_loaded", "error": str(exc), "loaded": loaded})
 
 
 @mcp.tool()
